@@ -92,5 +92,90 @@ class ItIsOnlyOursThatCounts(unittest.TestCase):
                       "a port held by something else should be explained, not opened onto")
 
 
+class TheExplanationActuallyAppears(unittest.TestCase):
+    """The message has to replace the page, not depend on the page already being there.
+
+    It used to poke JavaScript into the loading screen. That screen loads asynchronously, so
+    the script could run before it existed, change nothing, and say nothing about it: the
+    window then sat on "Starting up..." for ever with the real reason never shown.
+    """
+
+    def test_it_loads_a_page_rather_than_editing_one(self):
+        src = (ROOT / "app" / "desktop.py").read_text()
+        body = src[src.index("def show_problem"):]
+        body = body[:body.index("\n\n\ndef ")]
+        self.assertIn("loadHTMLString", body)
+        self.assertNotIn("evaluateJavaScript", body,
+                         "editing the old page can silently do nothing")
+
+    def test_the_page_it_builds_carries_the_words(self):
+        loaded = {}
+
+        class PretendWeb:
+            def loadHTMLString_baseURL_(self, page, _base):
+                loaded["page"] = page
+
+        desktop.show_problem(PretendWeb(), "Another program is using port 8765.")
+        self.assertIn("Another program is using port 8765.", loaded["page"])
+        self.assertIn("<main", loaded["page"], "it should be a whole page")
+        self.assertNotIn("Starting up", loaded["page"], "the old words have to go")
+
+    def test_awkward_characters_cannot_break_the_page(self):
+        loaded = {}
+
+        class PretendWeb:
+            def loadHTMLString_baseURL_(self, page, _base):
+                loaded["page"] = page
+
+        desktop.show_problem(PretendWeb(), 'quote " and <script>alert(1)</script> & more')
+        self.assertNotIn("<script>", loaded["page"])
+        self.assertIn("&lt;script&gt;", loaded["page"])
+
+
+class ItFindsADoor(unittest.TestCase):
+    """A port is not ours to assume. One was held for hours and Midify would not open at all."""
+
+    def test_the_usual_port_is_still_the_first_choice(self):
+        desktop.os.environ.pop("CLAVINOVA_PORT", None)
+        real_busy, real_ours = desktop.port_in_use, desktop.already_running
+        desktop.port_in_use = lambda url: False
+        desktop.already_running = lambda url: False
+        try:
+            self.assertEqual(desktop.pick_a_port(), desktop.PORTS[0])
+        finally:
+            desktop.port_in_use, desktop.already_running = real_busy, real_ours
+
+    def test_our_own_engine_is_found_wherever_it_is(self):
+        desktop.os.environ.pop("CLAVINOVA_PORT", None)
+        real_busy, real_ours = desktop.port_in_use, desktop.already_running
+        desktop.port_in_use = lambda url: True
+        desktop.already_running = lambda url: url.endswith(str(desktop.PORTS[2]))
+        try:
+            self.assertEqual(desktop.pick_a_port(), desktop.PORTS[2],
+                             "a second window should join the engine already running")
+        finally:
+            desktop.port_in_use, desktop.already_running = real_busy, real_ours
+
+    def test_a_squatter_on_the_usual_port_moves_it_along_rather_than_stopping_it(self):
+        desktop.os.environ.pop("CLAVINOVA_PORT", None)
+        real_busy, real_ours = desktop.port_in_use, desktop.already_running
+        desktop.already_running = lambda url: False
+        desktop.port_in_use = lambda url: url.endswith(str(desktop.PORTS[0]))
+        try:
+            self.assertEqual(desktop.pick_a_port(), desktop.PORTS[1])
+        finally:
+            desktop.port_in_use, desktop.already_running = real_busy, real_ours
+
+    def test_convertifys_port_is_left_alone(self):
+        self.assertNotIn(8766, desktop.PORTS, "that one belongs to the other app")
+
+    def test_a_port_asked_for_on_purpose_is_obeyed(self):
+        desktop.os.environ["CLAVINOVA_PORT"] = "9123"
+        try:
+            self.assertEqual(desktop.pick_a_port(), 9123)
+        finally:
+            desktop.os.environ.pop("CLAVINOVA_PORT", None)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

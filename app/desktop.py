@@ -284,13 +284,47 @@ LOADING_PAGE = """<!doctype html><html><head><meta charset="utf-8">
 </body></html>"""
 
 
+LOADING_BODY = ('<main><h1>Midify</h1><p id="msg">Starting up&hellip;</p>'
+                '<div class="bar" id="bar"><i></i></div></main>')
+
+
 def show_problem(web, text):
-    """Replace the loading screen with a plain explanation, instead of quitting silently."""
-    import json
-    js = (f"document.getElementById('msg').className='err';"
-          f"document.getElementById('msg').textContent={json.dumps(text)};"
-          f"document.getElementById('bar').remove();")
-    web.evaluateJavaScript_completionHandler_(js, None)
+    """Replace the loading screen with a plain explanation, instead of quitting silently.
+
+    A whole page, not JavaScript poked into the one that is there. The loading page is loaded
+    asynchronously, and this can run before it exists: the script then found no element to
+    change, said nothing about it, and the window sat on "Starting up..." for ever while the
+    actual explanation was never shown. Loading a page cannot miss in that way."""
+    import html
+    body = f'<main><h1>Midify</h1><p class="err">{html.escape(text)}</p></main>'
+    page = LOADING_PAGE.replace(LOADING_BODY, body)
+    if page == LOADING_PAGE:                               # the loading page changed shape
+        page = f'<!doctype html><meta charset="utf-8"><body style="font:15px -apple-system;' \
+               f'padding:44px">{html.escape(text)}</body>'
+    web.loadHTMLString_baseURL_(page, None)
+
+
+# The usual door, and a couple of spares. 8766 is deliberately absent: that one is Convertify's.
+PORTS = (8765, 8775, 8785, 8795)
+
+
+def pick_a_port():
+    """Where to run, or find, the engine.
+
+    A fixed port is what makes "only one engine" answerable at all, so it is still the first
+    choice. But a port is not ours to assume: an unrelated program of Neil's sat on 8765 for
+    hours, and Midify simply would not open. Our own engine is used wherever it is found, and
+    otherwise the first free door is taken."""
+    asked = os.environ.get("CLAVINOVA_PORT")
+    if asked:                                              # a test or a deliberate choice wins
+        return int(asked)
+    for port in PORTS:
+        if already_running(f"http://127.0.0.1:{port}"):
+            return port
+    for port in PORTS:
+        if not port_in_use(f"http://127.0.0.1:{port}"):
+            return port
+    return PORTS[0]                                        # all taken: say so rather than guess
 
 
 def start_engine(web, url):
@@ -303,6 +337,10 @@ def start_engine(web, url):
     ours = already_running(url)
     if not ours and port_in_use(url):
         port = url.rsplit(":", 1)[1]
+        # In the log as well as on screen: when the window cannot be looked at, this is the
+        # only way to find out why it never turned into the app.
+        print(f"port {port} is held by something that is not Midify; not starting an engine",
+              flush=True)
         AppHelper.callAfter(
             show_problem, web,
             f"Another program on this Mac is using port {port}, which is the one Midify needs. "
@@ -310,6 +348,8 @@ def start_engine(web, url):
         return
     if not ours:
         threading.Thread(target=serve_in_background, daemon=True).start()
+    if ours:
+        print("an engine of ours was already running; using it", flush=True)
     if wait_for_server(url):
         print(f"engine ready after {time.time() - STARTED:.1f} s", flush=True)
         # Never from the browser's own store: an update replaces this page, and a held copy
@@ -343,7 +383,8 @@ def main():
     # The window comes first and the engine loads behind it. Opening used to wait for the whole
     # engine before anything appeared, and a Mac that is busy (just restarted, or scanning the
     # app) turned that silence into "the application is not responding".
-    port = int(os.environ.get("CLAVINOVA_PORT", "8765"))
+    port = pick_a_port()
+    os.environ["CLAVINOVA_PORT"] = str(port)               # the engine reads it from here
     url = f"http://127.0.0.1:{port}"
 
     claim_identity()                                  # must happen before the application exists
