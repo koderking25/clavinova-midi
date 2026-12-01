@@ -23,7 +23,6 @@ from pathlib import Path
 import numpy as np
 import soundfile as sf
 
-import drums as drumkit
 import extremes
 import midi_export as mx
 import postproc
@@ -412,7 +411,23 @@ class Progress:
         self.total = sum(st[2] for st in self.stages) or 1.0
         self.start(key, timer=True)
 
-    def set(self, frac):
+    def set(self, frac, how=None):
+        # `how` carries bytes, speed and time left when the downloader knows them. A download
+        # that is slow but alive looks exactly like a stuck app unless the numbers move where
+        # they can be seen, so they are put on the stage line the page already shows.
+        if how and self.cur:
+            bits = []
+            total, got = how.get("total") or 0, how.get("bytes") or 0
+            if total:
+                bits.append(f"{got / 1e6:.1f} of {total / 1e6:.1f} MB")
+            speed = how.get("speed") or 0
+            if speed:
+                bits.append(f"{speed / 1e3:.0f} KB/s" if speed < 1e6 else f"{speed / 1e6:.1f} MB/s")
+            left = how.get("eta")
+            if left and left > 20:
+                bits.append(f"about {left // 60} min left" if left >= 90 else f"{left}s left")
+            if bits:
+                self.job.stage = f"{self.cur[1]} \u00b7 " + " \u00b7 ".join(bits)
         self.frac = max(self.frac, min(1.0, frac))
         self._push()
 
@@ -1047,6 +1062,11 @@ def process(job, work_root, lib_dir, on_update):
                               prog, "bass")
                 bass = postproc.rel_vel(bass, 0.7)
             prog.start("drums")
+            # Imported here rather than at the top. It pulls in scipy.signal, which costs
+            # 735 ms on its own, and the only thing that ever needs it is this line. Paying
+            # that on every launch, to show a page that cannot use it, was most of the wait
+            # before the window turned into the app.
+            import drums as drumkit
             hits = drumkit.transcribe_drums(stems["drums"].mean(axis=1), SR, mix_rms)
             drum_notes = [mx.Note(t, t + 0.1, p, v) for t, p, v in hits]
             del stems

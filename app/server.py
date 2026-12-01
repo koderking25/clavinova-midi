@@ -393,11 +393,9 @@ def add_job(job):
 
 
 def _ytdlp_version():
-    try:
-        import yt_dlp
-        return yt_dlp.version.__version__
-    except Exception:  # noqa: BLE001
-        return "?"
+    # The downloader knows how to answer this without loading yt_dlp, and /api/status is the
+    # first thing the page asks for, so loading it here undid the point of not loading it.
+    return downloader.installed_version()
 
 
 @app.get("/")

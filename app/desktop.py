@@ -242,11 +242,19 @@ def port_in_use(url):
 
 
 def already_running(url):
+    """Is Midify's own engine on that port, as opposed to anything at all being on it?
+
+    Not just "something answered". Ports get taken: an unrelated program of your own on 8765
+    was enough to stop Midify starting its engine, because the only question asked was whether
+    the port was busy. The window was then pointed at that program, and Midify opened showing
+    somebody else's page. So the reply has to look like ours before it is treated as ours."""
+    import json
     try:
-        with urllib.request.urlopen(url + "/api/status", timeout=2):
-            return True
+        with urllib.request.urlopen(url + "/api/status", timeout=2) as answer:
+            body = json.loads(answer.read(100_000))
     except Exception:  # noqa: BLE001
         return False
+    return isinstance(body, dict) and "models_state" in body and "modes" in body
 
 
 LOADING_PAGE = """<!doctype html><html><head><meta charset="utf-8">
@@ -288,10 +296,19 @@ def show_problem(web, text):
 def start_engine(web, url):
     """Runs off the main thread: start the engine, then point the window at it."""
     from PyObjCTools import AppHelper
-    # Only ever one engine. A busy engine can be slow to answer, so the port itself decides: if
-    # anything is listening there, use it. A second engine would run start-up cleaning, which
-    # removes work files a song in the other window may still be using.
-    if not port_in_use(url) and not already_running(url):
+    # Only ever one engine: a second one would run start-up cleaning and remove work files a
+    # song in the other window may still be using. But "only one" means only one of ours. If
+    # something else has the port, starting an engine is hopeless and using it is worse, so say
+    # so rather than opening a window onto a stranger's page.
+    ours = already_running(url)
+    if not ours and port_in_use(url):
+        port = url.rsplit(":", 1)[1]
+        AppHelper.callAfter(
+            show_problem, web,
+            f"Another program on this Mac is using port {port}, which is the one Midify needs. "
+            f"Quit it and open Midify again.")
+        return
+    if not ours:
         threading.Thread(target=serve_in_background, daemon=True).start()
     if wait_for_server(url):
         print(f"engine ready after {time.time() - STARTED:.1f} s", flush=True)

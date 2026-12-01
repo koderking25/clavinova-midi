@@ -218,6 +218,16 @@ def check_downloader():
         return (False, "Deno is missing, so downloading from YouTube will fail. Dropping in your own audio "
                 "files still works.", "install_tools", False)
     try:
+        # Actually load it, rather than taking the installed package's word for it. The version
+        # is read from metadata now so that starting the app does not pay 400 ms to import a
+        # downloader it may never use; that left nothing proving the thing really loads, and
+        # this check runs in the background where the cost does not matter.
+        import yt_dlp                                      # noqa: F401
+    except Exception as e:                                 # noqa: BLE001
+        return (False, f"The song downloader will not load ({str(e)[:70]}). Downloading from "
+                f"YouTube will fail; dropping in your own audio files still works.",
+                "update_downloader", False)
+    try:
         import downloader
         state = downloader.state()
         checked = state.get("last_checked")

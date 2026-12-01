@@ -74,19 +74,26 @@ def main():
     check("and refused when the whole thing is being asked for",
           without(concert) is not None)
     check("a four hour concert still works when taking five minutes",
-          with_length({**concert, "duration": 4 * 3600}) is None,
-          "the whole file is fetched, about 230 MB, roughly half a minute")
-    check("and exactly four hours is not an awkward edge",
-          with_length({**concert, "duration": 4 * 3600}) is None
-          and with_length({**concert, "duration": 4 * 3600 + 1}) is not None)
-    check("an eight hour stream is refused, because half a gigabyte for five minutes is not worth it",
-          with_length({**concert, "duration": 8 * 3600}) is not None)
-    check("and the refusal says how long is allowed",
-          "4 hours" in sources.friendly_download_error("video too long or not downloadable"))
-    # Asking YouTube for only part of a file sounds right and is fifty times slower: it streams
-    # through ffmpeg, which gets throttled. Measured on a 26 minute concert: the whole 25 MB file
-    # took 3 seconds, five minutes of it took 155. Fetch it all, cut it when it is read.
+          with_length({**concert, "duration": 4 * 3600}) is None)
+    # Four hours used to be the ceiling, because the recording was fetched whole and cut after.
+    # It is not any more: the download stops once enough has arrived for the part being kept, so
+    # length is no longer the thing that decides. Twelve hours of rain, nine minutes wanted, was
+    # the case that showed it up.
+    check("an eight hour stream is no longer refused when taking five minutes",
+          with_length({**concert, "duration": 8 * 3600}) is None)
+    check("nor is twelve hours, which is the one people actually hit",
+          with_length({**concert, "duration": 12 * 3600}) is None)
+    check("something claiming to run for a week still is, as a sanity check",
+          with_length({**concert, "duration": 7 * 24 * 3600}) is not None)
+    check("the refusal names Midify's own control and no hour count that can go stale",
+          "Only make the first" in sources.friendly_download_error("video too long or not downloadable")
+          and "hours long" not in sources.friendly_download_error("video too long or not downloadable"))
+    # Asking YouTube for only part of a file sounds right and is desperately slow: it streams
+    # through ffmpeg, which gets throttled. Measured on a twelve hour recording, nine minutes
+    # wanted: 281 seconds that way against 7.7 seconds for stopping a normal download.
     check("it does not ask for a range, which is far slower", "download_ranges" not in source)
+    check("it stops the download itself once it has enough", "class Enough" in
+          inspect.getsource(sources))
     check("the length is applied when the audio is read instead",
           "seconds" in inspect.signature(pipeline.decode_audio).parameters)
     says = sources.friendly_download_error("video too long or not downloadable")
